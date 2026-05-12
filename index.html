@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cybersource Fingerprint Test</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 20px;
+      color: #1a1a1a;
+      line-height: 1.5;
+    }
+    h1 { margin-bottom: 8px; }
+    .subtitle { color: #666; margin-top: 0; }
+    .card {
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      padding: 20px;
+      margin: 20px 0;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+    .value-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    input[type="text"] {
+      flex: 1;
+      padding: 10px 12px;
+      font-family: "SF Mono", Monaco, Consolas, monospace;
+      font-size: 14px;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      background: white;
+    }
+    button {
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 500;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      background: white;
+      cursor: pointer;
+    }
+    button:hover { background: #f0f3f6; }
+    button.primary {
+      background: #0969da;
+      color: white;
+      border-color: #0969da;
+    }
+    button.primary:hover { background: #0860c4; }
+    .full-url {
+      font-family: "SF Mono", Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: white;
+      border: 1px solid #d0d7de;
+      border-radius: 6px;
+      padding: 10px;
+      margin-top: 8px;
+      word-break: break-all;
+      color: #57606a;
+    }
+    .status {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    .status.pending { background: #fff8c5; border: 1px solid #d4a72c; }
+    .status.ok { background: #dafbe1; border: 1px solid #2da44e; }
+    .help {
+      font-size: 13px;
+      color: #57606a;
+      margin-top: 12px;
+    }
+    code {
+      background: #eaeef2;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+    .badge.sandbox { background: #fef3c7; color: #92400e; }
+    .badge.production { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <h1>Cybersource Fingerprint Test <span class="badge sandbox" id="envBadge">SANDBOX</span></h1>
+  <p class="subtitle">Generates a Threatmetrix session for Cielo / Braspag antifraud testing.</p>
+
+  <div class="card">
+    <label for="fpid">FingerPrintId (this is what you put in Postman)</label>
+    <div class="value-row">
+      <input type="text" id="fpid" readonly>
+      <button onclick="copyFpid()">Copy</button>
+      <button class="primary" onclick="regenerate()">Generate new</button>
+    </div>
+
+    <label style="margin-top: 16px;">Full session_id loaded by Threatmetrix</label>
+    <div class="full-url" id="fullSessionId"></div>
+
+    <label style="margin-top: 16px;">Script URL</label>
+    <div class="full-url" id="scriptUrl"></div>
+
+    <div class="status pending" id="status">
+      Loading Threatmetrix script... waiting for tags.js to register.
+    </div>
+  </div>
+
+  <div class="help">
+    <strong>How to use:</strong>
+    <ol>
+      <li>Click <strong>"Generate new"</strong> to create a fresh FingerPrintId.</li>
+      <li>Wait ~10 seconds — DevTools → Network should show <code>tags.js</code> (200) plus follow-up requests to <code>online-metrix.net</code>.</li>
+      <li>Scroll, click, or interact with this page to help the script collect device data.</li>
+      <li>Copy the FingerPrintId.</li>
+      <li>In Postman, set <code>FraudAnalysis.FingerPrintId</code> to that exact value and send.</li>
+    </ol>
+    <p>
+      <strong>Switch environment:</strong> append <code>?env=prod</code> to the URL to use the production
+      <code>org_id</code> (<code>k8vif92e</code>). Default is sandbox (<code>1snn5n9w</code>).
+    </p>
+    <p>
+      <strong>Custom prefix:</strong> append <code>?prefix=...</code> to override <code>braspag_hier_superangra</code> if your owner uses a different ProviderMerchantId.
+    </p>
+  </div>
+
+  <noscript>
+    <iframe
+      style="width:100px;height:100px;border:0;position:absolute;top:-5000px;"
+      src=""
+      id="noscript-iframe">
+    </iframe>
+  </noscript>
+
+  <script>
+    // ===== Config =====
+    const params = new URLSearchParams(window.location.search);
+    const ENV = params.get('env') === 'prod' ? 'prod' : 'sandbox';
+    const ORG_ID = ENV === 'prod' ? 'k8vif92e' : '1snn5n9w';
+    const PREFIX = params.get('prefix') || 'braspag_hier_superangra';
+
+    // ===== UI helpers =====
+    const fpidInput = document.getElementById('fpid');
+    const fullSessionIdEl = document.getElementById('fullSessionId');
+    const scriptUrlEl = document.getElementById('scriptUrl');
+    const statusEl = document.getElementById('status');
+    const badge = document.getElementById('envBadge');
+
+    if (ENV === 'prod') {
+      badge.textContent = 'PRODUCTION';
+      badge.classList.remove('sandbox');
+      badge.classList.add('production');
+    }
+
+    // ===== Generate a proper GUID (UUID v4 with dashes) =====
+    // Cielo's docs (campo ProviderIdentifier) recommend GUID format and accept
+    // integers, upper/lower letters, hyphens and underscores. Keep the dashes.
+    function generateFpid() {
+      if (window.crypto && crypto.randomUUID) {
+        return crypto.randomUUID();
+      }
+      // Fallback: build an RFC 4122 v4 UUID by hand
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+      bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+      const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      return (
+        hex.substring(0, 8) + '-' +
+        hex.substring(8, 12) + '-' +
+        hex.substring(12, 16) + '-' +
+        hex.substring(16, 20) + '-' +
+        hex.substring(20, 32)
+      );
+    }
+
+    // ===== Inject the Threatmetrix script =====
+    function loadThreatmetrix(fpid) {
+      const sessionId = PREFIX + fpid;
+      const scriptUrl = `https://h.online-metrix.net/fp/tags.js?org_id=${ORG_ID}&session_id=${sessionId}`;
+      const iframeUrl = `https://h.online-metrix.net/fp/tags?org_id=${ORG_ID}&session_id=${sessionId}`;
+
+      // Update UI
+      fpidInput.value = fpid;
+      fullSessionIdEl.textContent = sessionId;
+      scriptUrlEl.textContent = scriptUrl;
+      statusEl.className = 'status pending';
+      statusEl.textContent = 'Loading Threatmetrix script... waiting for tags.js to register.';
+
+      // Remove any previous script tag we injected
+      const existing = document.getElementById('tm-script');
+      if (existing) existing.remove();
+
+      // Inject the script
+      const script = document.createElement('script');
+      script.type = 'text/javascript';
+      script.src = scriptUrl;
+      script.id = 'tm-script';
+      script.onload = () => {
+        statusEl.className = 'status ok';
+        statusEl.innerHTML =
+          '<strong>tags.js loaded.</strong> Wait 5-10 more seconds and interact with the page ' +
+          '(scroll, click) so the script can finish collecting device data before you fire the API call.';
+      };
+      script.onerror = () => {
+        statusEl.style.background = '#ffebe9';
+        statusEl.style.borderColor = '#cf222e';
+        statusEl.textContent =
+          'tags.js failed to load. Check DevTools Console — ad blockers / privacy extensions often block online-metrix.net.';
+      };
+      document.head.appendChild(script);
+
+      // Update the noscript iframe too
+      const iframe = document.getElementById('noscript-iframe');
+      if (iframe) iframe.src = iframeUrl;
+    }
+
+    // ===== Actions =====
+    function regenerate() {
+      const newFpid = generateFpid();
+      loadThreatmetrix(newFpid);
+    }
+
+    function copyFpid() {
+      fpidInput.select();
+      navigator.clipboard.writeText(fpidInput.value).then(() => {
+        const btn = event.target;
+        const original = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = original; }, 1500);
+      });
+    }
+
+    // ===== Boot =====
+    loadThreatmetrix(generateFpid());
+  </script>
+</body>
+</html>
